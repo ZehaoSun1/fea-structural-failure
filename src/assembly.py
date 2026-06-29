@@ -17,7 +17,7 @@ Assembly (direct stiffness method):
 import numpy as np
 from scipy.sparse import coo_matrix
 
-from .element_h8 import stiffness_matrix as elem_stiffness
+from .element_h8 import stiffness_matrix, stiffness_matrix_q6
 
 
 def build_hex_mesh(nx, ny, nz, Lx, Ly, Lz):
@@ -78,7 +78,7 @@ def build_hex_mesh(nx, ny, nz, Lx, Ly, Lz):
     return nodes, elements
 
 
-def assemble_global_K(nodes, elements, D):
+def assemble_global_K(nodes, elements, D, use_q6=True):
     """
     Assemble the global sparse stiffness matrix K (n_dof × n_dof).
 
@@ -92,6 +92,10 @@ def assemble_global_K(nodes, elements, D):
     nodes    : (N_nodes, 3) float
     elements : (N_elems, 8) int
     D        : (6,6) constitutive matrix
+    use_q6   : bool  (default True)
+        If True, use the Wilson/Taylor incompatible-modes element (stiffness_matrix_q6),
+        which eliminates shear locking in bending-dominated problems.
+        If False, use the standard full-integration H8 (stiffness_matrix).
 
     Returns
     -------
@@ -105,8 +109,10 @@ def assemble_global_K(nodes, elements, D):
     cols = np.empty(n_elems * 576, dtype=np.int32)
     vals = np.empty(n_elems * 576, dtype=np.float64)
 
+    elem_fn = stiffness_matrix_q6 if use_q6 else stiffness_matrix
+
     for e, conn in enumerate(elements):
-        K_e = elem_stiffness(nodes[conn], D)   # (24,24)
+        K_e = elem_fn(nodes[conn], D)   # (24,24)
 
         # Local DOF i → global DOF 3*conn[i//3] + (i%3)
         gdof = np.empty(24, dtype=np.int32)

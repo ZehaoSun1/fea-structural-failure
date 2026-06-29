@@ -16,7 +16,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.assembly import build_hex_mesh, assemble_global_K
-from src.element_h8 import stiffness_matrix as elem_stiffness
+from src.element_h8 import stiffness_matrix as elem_stiffness, stiffness_matrix_q6
 from src.material import isotropic_D
 from src.solver import apply_bcs_sparse, solve_sparse
 
@@ -80,7 +80,7 @@ def test_mesh_node_spacing():
 # 2. Single-element assembly reproduces Phase 1 K_e
 # ---------------------------------------------------------------------------
 
-def test_single_element_assembly_matches_phase1():
+def test_single_element_assembly_matches_phase1():  # uses use_q6=False explicitly
     """
     A 1×1×1 mesh with one element must produce a global K identical to K_e
     after accounting for the DOF permutation between mesh node numbering and
@@ -93,7 +93,7 @@ def test_single_element_assembly_matches_phase1():
     scattering K_e through the gdof permutation and comparing to K_global.
     """
     nodes, elements = build_hex_mesh(1, 1, 1, 1.0, 1.0, 1.0)
-    K_global = assemble_global_K(nodes, elements, D)
+    K_global = assemble_global_K(nodes, elements, D, use_q6=False)
 
     conn = elements[0]                              # global node indices for the single element
     K_e  = elem_stiffness(nodes[conn], D)           # K_e with nodes in element_h8 order
@@ -117,7 +117,7 @@ def test_single_element_assembly_matches_phase1():
 # 3. Global K symmetry
 # ---------------------------------------------------------------------------
 
-def test_global_K_symmetry():
+def test_global_K_symmetry():  # tests H8; Q6 symmetry is in test_q6_* below
     """
     K_global must be symmetric (Galerkin property preserved under assembly).
 
@@ -127,7 +127,7 @@ def test_global_K_symmetry():
     rounding, so we check relative to the largest entry.
     """
     nodes, elements = build_hex_mesh(3, 2, 2, 1.0, 0.2, 0.2)
-    K = assemble_global_K(nodes, elements, D)
+    K = assemble_global_K(nodes, elements, D, use_q6=False)
     diff = K - K.T
     max_asym = np.abs(diff).max() if diff.data.size > 0 else 0.0
     max_K    = np.abs(K).max()
@@ -141,7 +141,7 @@ def test_global_K_symmetry():
 # 4. Cantilever beam: Euler-Bernoulli convergence
 # ---------------------------------------------------------------------------
 
-def _cantilever_tip_deflection(nx, ny, nz, L=1.0, b=0.1, h=0.1, P=10000.0):
+def _cantilever_tip_deflection(nx, ny, nz, L=1.0, b=0.1, h=0.1, P=10000.0, use_q6=False):
     """
     Solve cantilever beam (x-axis, fixed at x=0, tip load P in -z at x=L).
     Returns FEA tip deflection (mean uz at x=L nodes, positive downward = negative z).
@@ -149,7 +149,7 @@ def _cantilever_tip_deflection(nx, ny, nz, L=1.0, b=0.1, h=0.1, P=10000.0):
     Euler-Bernoulli reference: delta = P*L^3 / (3*E*I),  I = b*h^3/12
     """
     nodes, elements = build_hex_mesh(nx, ny, nz, L, b, h)
-    K = assemble_global_K(nodes, elements, D)
+    K = assemble_global_K(nodes, elements, D, use_q6=use_q6)
     n_dof = 3 * nodes.shape[0]
     f = np.zeros(n_dof)
 
@@ -225,4 +225,91 @@ def test_cantilever_fine_mesh_accuracy():
     assert ratio > 0.50, (
         f"Fine-mesh FEA ({abs(fea):.4e} m) is < 50% of analytical ({anal:.4e} m); "
         f"ratio = {ratio:.3f}. Assembly or BC bug suspected."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Q6 incompatible-modes tests (Phase 2b)
+# ---------------------------------------------------------------------------
+
+def test_q6_symmetry():
+    """Condensed Q6 K_e must be symmetric (condensation preserves Galerkin symmetry)."""
+    CUBE = np.array([
+        [0,0,0],[1,0,0],[1,1,0],[0,1,0],
+        [0,0,1],[1,0,1],[1,1,1],[0,1,1],
+    ], dtype=float)
+    K = stiffness_matrix_q6(CUBE, D)
+    np.testing.assert_allclose(K, K.T, atol=1e-6, err_msg="Q6 K not symmetric")
+
+
+def test_q6_rigid_body_modes():
+    """Condensed Q6 must still have exactly 6 zero eigenvalues (rigid-body modes)."""
+    CUBE = np.array([
+        [0,0,0],[1,0,0],[1,1,0],[0,1,0],
+        [0,0,1],[1,0,1],[1,1,1],[0,1,1],
+    ], dtype=float)
+    K    = stiffness_matrix_q6(CUBE, D)
+    eigs = np.linalg.eigvalsh(K)
+    tol  = 1e-8 * eigs[-1]
+    n_zero = int(np.sum(eigs < tol))
+    assert n_zero == 6, (
+        f"Q6 element has {n_zero} near-zero eigenvalues, expected 6 rigid-body modes"
+    )
+
+
+def test_q6_patch_test_uniaxial():
+    """
+    Q6 must reproduce uniaxial tension exactly (linear exact solution).
+    Incompatible DOFs should condense to zero for a linear displacement field,
+    so Q6 and H8 give identical results on this test (patch test).
+    """
+    from src.element_h8 import stiffness_matrix, stress_at_point
+    from src.solver import apply_bcs, solve_linear
+
+    CUBE = np.array([
+        [0,0,0],[1,0,0],[1,1,0],[0,1,0],
+        [0,0,1],[1,0,1],[1,1,1],[0,1,1],
+    ], dtype=float)
+    F = 1000.0
+
+    def _solve(K_e):
+        f = np.zeros(24)
+        for node in [4, 5, 6, 7]:
+            f[node*3+2] = F / 4.0
+        constrained = [0,1,2, 4,5, 8, 9,11]
+        K_mod, f_mod = apply_bcs(K_e, f, constrained)
+        return solve_linear(K_mod, f_mod)
+
+    u_h8 = _solve(stiffness_matrix(CUBE, D))
+    u_q6 = _solve(stiffness_matrix_q6(CUBE, D))
+
+    # Displacements are ~F/E ~ 5e-9 m; allow absolute tolerance of 1e-15
+    # (rtol alone fails on the constrained zero DOFs where rounding is at 1e-24)
+    np.testing.assert_allclose(u_q6, u_h8, atol=1e-15,
+        err_msg="Q6 and H8 must agree on linear (patch-test) displacement field")
+
+
+def test_q6_cantilever_beats_h8():
+    """Q6 must give smaller error than H8 on the same coarse bending mesh."""
+    anal  = _euler_bernoulli_tip()
+    fea_h8 = _cantilever_tip_deflection(nx=4, ny=1, nz=2, use_q6=False)
+    fea_q6 = _cantilever_tip_deflection(nx=4, ny=1, nz=2, use_q6=True)
+    err_h8 = abs(abs(fea_h8) - anal) / anal
+    err_q6 = abs(abs(fea_q6) - anal) / anal
+    assert err_q6 < err_h8, (
+        f"Q6 error ({err_q6:.4f}) must be < H8 error ({err_h8:.4f}) for bending mesh"
+    )
+
+
+def test_q6_cantilever_fine_mesh_accuracy():
+    """
+    Q6 at 32x1x2 must recover > 98% of Euler-Bernoulli deflection.
+    H8 recovers only ~90.8% at the same mesh; Q6 should be near-exact.
+    """
+    fea  = _cantilever_tip_deflection(nx=32, ny=1, nz=2, use_q6=True)
+    anal = _euler_bernoulli_tip()
+    ratio = abs(fea) / anal
+    assert ratio > 0.98, (
+        f"Q6 fine-mesh ratio = {ratio:.4f}; expected > 0.98. "
+        f"Incompatible-modes condensation may be wrong."
     )

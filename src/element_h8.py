@@ -181,6 +181,125 @@ def stiffness_matrix(coords, D):
     return K_e
 
 
+def _incompatible_b_matrix(xi, eta, zeta, Jinv_c):
+    """
+    Strain-displacement matrix for the 9 incompatible (internal) modes (6x9).
+
+    Wilson (1973) / Taylor et al. (1976) incompatible shape functions:
+      G_0(xi,eta,zeta)  = 1 - xi^2
+      G_1(xi,eta,zeta)  = 1 - eta^2
+      G_2(xi,eta,zeta)  = 1 - zeta^2
+
+    Each G_k is paired with all three displacement components, giving 9 DOFs:
+      lambda = [lam_{G0,x}, lam_{G0,y}, lam_{G0,z},
+                lam_{G1,x}, lam_{G1,y}, lam_{G1,z},
+                lam_{G2,x}, lam_{G2,y}, lam_{G2,z}]
+
+    The CENTROID Jacobian inverse Jinv_c (at xi=eta=zeta=0) is used instead
+    of the Gauss-point Jinv.  This is the Taylor (1976) patch-test correction:
+    for distorted (non-parallelepiped) elements the centroid Jacobian makes
+    the incompatible strains orthogonal to constant-strain states, ensuring
+    the element passes the patch test.  For regular brick elements Jinv is
+    constant so Jinv_c = Jinv everywhere and the correction has no effect.
+
+    Physical gradients:  dG_phys[:, k] = Jinv_c @ dG_dnat[k]
+    where dG_dnat[k] = natural-coord gradient of G_k.
+
+    Returns B_inc : (6, 9)
+    """
+    # Natural-coord gradients of the 3 bubble functions
+    dG_dnat = np.array([
+        [-2.0*xi,   0.0,       0.0      ],   # dG_0/d(xi,eta,zeta)
+        [ 0.0,     -2.0*eta,   0.0      ],   # dG_1/d(xi,eta,zeta)
+        [ 0.0,      0.0,      -2.0*zeta ],   # dG_2/d(xi,eta,zeta)
+    ])  # (3, 3)
+
+    # Physical gradients: column k = [dGk/dx, dGk/dy, dGk/dz]
+    dG_phys = Jinv_c @ dG_dnat.T   # (3, 3)
+
+    B_inc = np.zeros((6, 9))
+    for k in range(3):
+        nx, ny, nz = dG_phys[0, k], dG_phys[1, k], dG_phys[2, k]
+        c = 3 * k
+        # lambda_{Gk, ux}: Gk contributes to ux only
+        B_inc[0, c  ] = nx          # exx = d(ux)/dx
+        B_inc[3, c  ] = ny          # gxy += d(ux)/dy
+        B_inc[5, c  ] = nz          # gxz += d(ux)/dz
+        # lambda_{Gk, uy}: Gk contributes to uy only
+        B_inc[1, c+1] = ny          # eyy = d(uy)/dy
+        B_inc[3, c+1] = nx          # gxy += d(uy)/dx
+        B_inc[4, c+1] = nz          # gyz += d(uy)/dz
+        # lambda_{Gk, uz}: Gk contributes to uz only
+        B_inc[2, c+2] = nz          # ezz = d(uz)/dz
+        B_inc[4, c+2] = ny          # gyz += d(uz)/dy
+        B_inc[5, c+2] = nx          # gxz += d(uz)/dx
+    return B_inc
+
+
+def stiffness_matrix_q6(coords, D):
+    """
+    Enhanced H8 element stiffness (24x24) with Wilson/Taylor incompatible modes.
+
+    Adds 9 internal incompatible DOFs (3 quadratic bubble functions G_k = 1 - coord_k^2,
+    each applied to all three displacement components).  These modes let the element
+    represent bending curvature that the trilinear H8 cannot, eliminating shear locking
+    in bending-dominated problems.
+
+    Augmented 33x33 system before condensation:
+      [K_uu  K_ul] [u]   [f]
+      [K_lu  K_ll] [l] = [0]   (no external load on internal DOFs l)
+
+    Static condensation of the 9 internal DOFs:
+      l = -K_ll^{-1} K_lu u
+      K_condensed = K_uu - K_ul @ inv(K_ll) @ K_lu    (24x24)
+
+    The condensed K_condensed is a drop-in replacement for stiffness_matrix:
+    same 24x24 size, same DOF layout, same assembly/BC/solve code unchanged.
+
+    Rigid-body modes: K_condensed still has exactly 6 zero eigenvalues because
+    rigid-body motion produces zero strain in both B_reg and B_inc, so both
+    K_uu * u_rigid = 0 and K_lu * u_rigid = 0, giving K_condensed * u_rigid = 0.
+
+    Reference: Wilson et al. (1973); Taylor, Beresford & Wilson (1976).
+
+    Parameters
+    ----------
+    coords : (8, 3) physical node coordinates
+    D      : (6, 6) constitutive matrix
+
+    Returns
+    -------
+    K_condensed : (24, 24)  enhanced element stiffness, ready for assembly
+    """
+    # Centroid Jacobian inverse for Taylor patch-test correction
+    _, dN_c    = shape_functions(0.0, 0.0, 0.0)
+    _, _, Jinv_c = jacobian(dN_c, coords)
+
+    K_uu = np.zeros((24, 24))
+    K_ul = np.zeros((24, 9))
+    K_ll = np.zeros((9, 9))
+
+    for wi, xi in zip(_GW, _GP):
+        for wj, eta in zip(_GW, _GP):
+            for wk, zeta in zip(_GW, _GP):
+                _, dN_dnat    = shape_functions(xi, eta, zeta)
+                _, detJ, Jinv = jacobian(dN_dnat, coords)
+                B_reg = b_matrix(dN_dnat, Jinv)                       # (6, 24)
+                B_inc = _incompatible_b_matrix(xi, eta, zeta, Jinv_c)  # (6, 9)
+
+                w      = wi * wj * wk * detJ
+                DB_reg = D @ B_reg    # (6, 24)
+                DB_inc = D @ B_inc    # (6, 9)
+
+                K_uu += w * (B_reg.T @ DB_reg)    # (24, 24)
+                K_ul += w * (B_reg.T @ DB_inc)    # (24, 9)
+                K_ll += w * (B_inc.T @ DB_inc)    # (9, 9)
+
+    # Static condensation: eliminate the 9 internal DOFs analytically
+    K_condensed = K_uu - K_ul @ np.linalg.solve(K_ll, K_ul.T)
+    return K_condensed
+
+
 def stress_at_point(xi, eta, zeta, coords, D, u_elem):
     """
     Stress vector at a given natural-coordinate point via  s = D B u.

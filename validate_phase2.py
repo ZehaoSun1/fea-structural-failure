@@ -54,15 +54,17 @@ I_yy     = b * h**3 / 12
 delta_EB = P * L**3 / (3 * E * I_yy)
 
 
-def run_cantilever(nx, ny, nz):
+def run_cantilever(nx, ny, nz, use_q6=False):
     """
-    Build and solve the cantilever mesh (nx × ny × nz elements).
+    Build and solve the cantilever mesh (nx x ny x nz elements).
     Returns (mean uz at tip nodes, n_dof).
+    use_q6=True: Wilson/Taylor incompatible-modes element (locking-free).
+    use_q6=False: standard H8 full-integration (shear locking).
     """
     nodes, elements = build_hex_mesh(nx, ny, nz, L, b, h)
     n_dof = 3 * nodes.shape[0]
 
-    K = assemble_global_K(nodes, elements, D)
+    K = assemble_global_K(nodes, elements, D, use_q6=use_q6)
     f = np.zeros(n_dof)
 
     # Tip nodes at x = L: distribute load equally
@@ -107,14 +109,14 @@ print(f"  Material: E = {E:.3e} Pa,  nu = {NU}")
 print(f"  Load:     P = {P:.3e} N (tip, -z direction)")
 print(f"  Euler-Bernoulli tip deflection: {delta_EB*1e3:.4f} mm  ({delta_EB:.6e} m)")
 
-def run_series(meshes, series_name):
+def run_series(meshes, series_name, use_q6=False):
     print()
     print(f"  Series {series_name}:")
     print(f"  {'Mesh':<10} {'n_dof':>7}  {'FEA tip (mm)':>14}  {'EB (mm)':>10}  {'% error':>9}")
     print(f"  {'-'*58}")
     results = []
     for nx, ny, nz in meshes:
-        uz_tip, n_dof = run_cantilever(nx, ny, nz)
+        uz_tip, n_dof = run_cantilever(nx, ny, nz, use_q6=use_q6)
         fea_mm  = abs(uz_tip) * 1e3
         eb_mm   = delta_EB * 1e3
         pct_err = (eb_mm - fea_mm) / eb_mm * 100
@@ -127,29 +129,26 @@ def run_series(meshes, series_name):
     return results
 
 print("-"*75)
-res_A = run_series(series_A, "A  (nz=1, 1 layer through depth -- severe shear locking)")
+print("  --- Standard H8 (full 2x2x2 integration, shear locking present) ---")
+res_A = run_series(series_A, "A-H8  (nz=1, severe locking)", use_q6=False)
 print("-"*75)
-res_B = run_series(series_B, "B  (nz=2, 2 layers through depth -- reduced shear locking)")
+res_B = run_series(series_B, "B-H8  (nz=2, reduced locking)", use_q6=False)
+print("-"*75)
+print("  --- Q6 Wilson/Taylor incompatible modes (locking-free) ---")
+res_A_q6 = run_series(series_A, "A-Q6  (nz=1, Q6 element)", use_q6=True)
+print("-"*75)
+res_B_q6 = run_series(series_B, "B-Q6  (nz=2, Q6 element)", use_q6=True)
 print("="*75)
 results = res_A + res_B
 
+# H8 vs Q6 comparison at key mesh (Series B finest)
+h8_finest = res_B[-1][5]   # mm, 32x1x2 H8
+q6_finest = res_B_q6[-1][5]  # mm, 32x1x2 Q6
+eb_mm_val = delta_EB * 1e3
 print()
-print("  NOTE on shear locking:")
-print("  ----------------------")
-print("  The H8 element with full 2x2x2 Gauss integration locks in bending.")
-print("  Trilinear shape functions cannot represent the linear bending-stress")
-print("  distribution through an element's depth without producing parasitic")
-print("  shear strains, which are penalised by the shear modulus --> artificially")
-print("  stiff element (FEA deflection < Euler-Bernoulli, always).")
-print()
-print("  Series A vs B illustrates two effects:")
-print("    1. More elements along the beam (larger nx) always reduces error")
-print("       within each series -- that is true mesh convergence.")
-print("    2. More elements through the depth (nz=1 -> nz=2) also reduces error")
-print("       at the same nx, because each element is less aspect-ratio-distorted.")
-print("  Even at 32x1x2 (64 elements) the error is still significant, confirming")
-print("  H8 full-integration shear locking.  Reduced integration or enhanced")
-print("  elements (EAS, MITC) would converge much faster -- planned for Phase 3.")
+print(f"  H8 vs Q6 at finest mesh (32x1x2):  H8 = {h8_finest:.4f} mm ({(eb_mm_val-h8_finest)/eb_mm_val*100:.2f}% error)")
+print(f"                                      Q6 = {q6_finest:.4f} mm ({(eb_mm_val-q6_finest)/eb_mm_val*100:.2f}% error)")
+print(f"  Improvement factor: {(eb_mm_val-h8_finest)/(eb_mm_val-q6_finest):.1f}x reduction in error")
 print("="*75)
 print()
 
