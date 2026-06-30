@@ -6,10 +6,10 @@ Produces three figures saved to results/:
   2. phase3_cutaway.png      -- half-cylinder cut (θ in [0, π]) to show wall
   3. phase3_crosssection.png -- end-on view: one axial slice at z=0
 
-Mesh parameters (rocket body tube, Phase 3 spec):
-  R_o     = 37.5 mm  outer radius
-  t       =  2.0 mm  wall thickness  (R_i = 35.5 mm)
-  L       = 500.0 mm length
+Mesh parameters (rocket body tube — rocket-sim validated vehicle):
+  R_o     = 27.0 mm  outer radius  (54 mm OD, confirmed from rocket-sim ref_diameter)
+  t       =  2.0 mm  wall thickness  (R_i = 25.0 mm)
+  L       = 500.0 mm length  (rocket-sim body_length = 0.5 m)
   n_theta = 36       circumferential elements (10 deg each)
   n_axial = 20       axial elements (25 mm each)
   n_radial = 1       element through wall (Q6 incompatible modes used for BCs)
@@ -35,7 +35,7 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 # ---------------------------------------------------------------------------
 # Mesh parameters
 # ---------------------------------------------------------------------------
-R_O     = 0.0375   # outer radius (m)
+R_O     = 0.027    # outer radius (m)  — 54mm OD from rocket-sim ref_diameter
 T       = 0.002    # wall thickness (m)
 L       = 0.500    # length (m)
 N_THETA = 36

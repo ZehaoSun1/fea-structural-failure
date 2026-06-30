@@ -21,8 +21,8 @@ from src.mesh import build_cylinder_mesh
 from src.element_h8 import shape_functions, jacobian, _GP, _GW
 
 
-# Reference geometry (rocket body tube, Phase 3 spec)
-R_O = 0.0375    # outer radius (m)
+# Reference geometry — rocket-sim validated vehicle (54mm OD body tube)
+R_O = 0.027     # outer radius (m)  — 54mm OD from rocket-sim ref_diameter
 T   = 0.002     # wall thickness (m)
 L   = 0.500     # length (m)
 NTH = 36        # circumferential elements
