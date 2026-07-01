@@ -17,7 +17,7 @@ Assembly (direct stiffness method):
 import numpy as np
 from scipy.sparse import coo_matrix
 
-from .element_h8 import stiffness_matrix, stiffness_matrix_q6
+from .element_h8 import stiffness_matrix, stiffness_matrix_q6, mass_matrix
 
 
 def build_hex_mesh(nx, ny, nz, Lx, Ly, Lz):
@@ -127,5 +127,51 @@ def assemble_global_K(nodes, elements, D, use_q6=True):
         rows[sl] = ii
         cols[sl] = jj
         vals[sl] = K_e.ravel()
+
+    return coo_matrix((vals, (rows, cols)), shape=(n_dof, n_dof)).tocsr()
+
+
+def assemble_global_M(nodes, elements, rho):
+    """
+    Assemble the global sparse consistent mass matrix M (n_dof x n_dof).
+
+    Identical COO scatter-and-sum pattern as assemble_global_K: each
+    element contributes a dense 24x24 block (mass_matrix) at the same
+    global DOF locations its stiffness block would occupy, and shared-node
+    contributions from neighbouring elements are summed automatically
+    during COO -> CSR conversion (Phase 7: the inertial counterpart of
+    "shared nodes accumulate stiffness from every connected element").
+
+    Parameters
+    ----------
+    nodes    : (N_nodes, 3) float
+    elements : (N_elems, 8) int
+    rho      : float  material density (kg/m^3)
+
+    Returns
+    -------
+    M : scipy.sparse.csr_matrix  (3*N_nodes x 3*N_nodes)
+    """
+    n_dof   = 3 * nodes.shape[0]
+    n_elems = elements.shape[0]
+
+    rows = np.empty(n_elems * 576, dtype=np.int32)
+    cols = np.empty(n_elems * 576, dtype=np.int32)
+    vals = np.empty(n_elems * 576, dtype=np.float64)
+
+    for e, conn in enumerate(elements):
+        M_e = mass_matrix(nodes[conn], rho)   # (24,24)
+
+        gdof = np.empty(24, dtype=np.int32)
+        for i in range(8):
+            gdof[3*i:3*i+3] = [3*conn[i], 3*conn[i]+1, 3*conn[i]+2]
+
+        ii = np.repeat(gdof, 24)
+        jj = np.tile(gdof, 24)
+
+        sl = slice(e * 576, e * 576 + 576)
+        rows[sl] = ii
+        cols[sl] = jj
+        vals[sl] = M_e.ravel()
 
     return coo_matrix((vals, (rows, cols)), shape=(n_dof, n_dof)).tocsr()

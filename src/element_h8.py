@@ -181,6 +181,64 @@ def stiffness_matrix(coords, D):
     return K_e
 
 
+def mass_matrix(coords, rho):
+    """
+    Element consistent mass matrix M_e (24x24) by 2x2x2 Gauss quadrature.
+
+    From d'Alembert's principle / the virtual work of inertial forces, the
+    consistent mass matrix is:
+      M_e = integral_V  rho * N^T N  dV
+    where N (3x24) is the displacement INTERPOLATION matrix (not its
+    gradient, unlike B in K_e):
+      {u, v, w}^T = N @ u_e,   N[0,3i]=N[1,3i+1]=N[2,3i+2] = N_i(xi,eta,zeta)
+
+    M_e[p,q] couples the inertial force on DOF p to an acceleration on DOF q
+    through their shared shape-function overlap -- nodes whose shape
+    functions overlap more (e.g. adjacent corners of the same element) are
+    more strongly inertially coupled than this simple physical picture of
+    "each node carries its own lump of mass" would suggest. This is the
+    standard Galerkin / CONSISTENT mass matrix (as opposed to a diagonal
+    LUMPED mass matrix obtained by row-summing M_e); consistent mass gives
+    more accurate natural frequencies on coarse meshes (Cook et al., Ch. 11).
+
+    The integrand N_i*N_j is degree <= 2 in each natural coordinate (same
+    polynomial order as the K_e integrand for a regular parallelepiped), so
+    the same 2x2x2 Gauss rule used for stiffness is also exact here.
+
+    Note: this uses the STANDARD (compatible) H8 shape functions, even when
+    the companion stiffness matrix uses the Q6 incompatible-mode enhancement
+    (stiffness_matrix_q6). The Q6 bubble DOFs are internal and statically
+    condensed out of K; giving them independent inertia would require a
+    separate dynamic condensation that is unnecessary at this project's
+    level of fidelity. This is the standard engineering simplification:
+    consistent mass from compatible nodal shape functions only.
+
+    Parameters
+    ----------
+    coords : (8,3) physical node coordinates
+    rho    : float  material density (kg/m^3)
+
+    Returns
+    -------
+    M_e : (24,24) element consistent mass matrix
+    """
+    M_e = np.zeros((24, 24))
+    for wi, xi in zip(_GW, _GP):
+        for wj, eta in zip(_GW, _GP):
+            for wk, zeta in zip(_GW, _GP):
+                N, dN_dnat = shape_functions(xi, eta, zeta)
+                _, detJ, _ = jacobian(dN_dnat, coords)
+
+                Nmat = np.zeros((3, 24))
+                for i in range(8):
+                    Nmat[0, 3*i]   = N[i]
+                    Nmat[1, 3*i+1] = N[i]
+                    Nmat[2, 3*i+2] = N[i]
+
+                M_e += wi * wj * wk * detJ * rho * (Nmat.T @ Nmat)
+    return M_e
+
+
 def _incompatible_b_matrix(xi, eta, zeta, Jinv_c):
     """
     Strain-displacement matrix for the 9 incompatible (internal) modes (6x9).
