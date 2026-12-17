@@ -63,7 +63,7 @@ def _element_faces(conn, nodes):
         [c[0], c[1], c[2], c[3]],  # ζ=-1 (z-low)
         [c[4], c[5], c[6], c[7]],  # ζ=+1 (z-high)
         [c[0], c[1], c[5], c[4]],  # η=-1 (inner wall, θ-low)
-        [c[2], c[3], c[7], c[6]],  # η=+1 (outer wall, θ-high ... actually this is wrong, let me redo)
+        [c[2], c[3], c[7], c[6]],  # η=+1 (outer wall, θ-high)
         [c[1], c[2], c[6], c[5]],  # ξ=+1
         [c[0], c[3], c[7], c[4]],  # ξ=-1
     ]

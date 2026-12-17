@@ -221,7 +221,7 @@ print(f"      (generic screening range -- NOT measured for this specific "
       f"F50 motor; no static-fire acoustic data available)")
 
 # --- Compare against the first N_MODES natural frequencies ---
-# "Dangerously close" per the user's stated criterion: within +/-20% of a
+# "Dangerously close" criterion: within +/-20% of a
 # natural frequency (the standard resonance-avoidance margin used in
 # vibration engineering practice).
 MARGIN = 0.20
