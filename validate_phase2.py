@@ -139,6 +139,18 @@ res_A_q6 = run_series(series_A, "A-Q6  (nz=1, Q6 element)", use_q6=True)
 print("-"*75)
 res_B_q6 = run_series(series_B, "B-Q6  (nz=2, Q6 element)", use_q6=True)
 print("="*75)
+
+# How much of the last digit to believe: refine further, and compare with
+# Timoshenko beam theory, which adds the shear that Euler-Bernoulli ignores.
+G_MOD    = E / (2 * (1 + NU))
+delta_T  = delta_EB + P * L / (5/6 * G_MOD * b * h)
+print(f"  --- Q6 on finer meshes. Timoshenko tip: {delta_T*1e3:.4f} mm "
+      f"({(delta_T/delta_EB - 1)*100:+.2f}% vs Euler-Bernoulli) ---")
+for mesh in [(32, 1, 2), (64, 1, 2), (128, 1, 2), (32, 2, 4), (64, 2, 4), (64, 4, 8)]:
+    tip = abs(run_cantilever(*mesh, use_q6=True)[0])
+    print(f"  {'x'.join(map(str, mesh)):<10} {tip*1e3:>10.4f} mm   {(tip/delta_EB - 1)*100:+6.2f}% vs EB   "
+          f"{(tip/delta_T - 1)*100:+6.2f}% vs Timoshenko")
+print("="*75)
 results = res_A + res_B
 
 # H8 vs Q6 comparison at key mesh (Series B finest)

@@ -180,6 +180,10 @@ print(f"    Euler governs yield under pure axial: {'YES' if sigma_euler < AL_SY 
 print(f"    Euler column:  F_cr = {F_cr_euler:.0f} N, "
       f"sigma_cr = {sigma_euler/1e6:.1f} MPa, "
       f"SF vs LC1 thrust = {sf_euler_lc1:.0f}x")
+# Johnson parabola: this tube is a little too stubby for Euler's formula alone.
+sigma_johnson = AL_SY * (1.0 - AL_SY / sigma_euler / 4.0)
+print(f"    Johnson column: sigma_cr = {sigma_johnson/1e6:.1f} MPa, "
+      f"SF vs LC1 thrust = {sigma_johnson * A_cs / T_peak:.0f}x")
 print(f"    Thin-shell (theoretical): sigma_cr = {sigma_shell_th/1e6:.0f} MPa")
 print(f"    Thin-shell (60% KDF):     sigma_cr = {sigma_shell_pr/1e6:.0f} MPa, "
       f"SF = {sf_shell_lc1:.0f}x")

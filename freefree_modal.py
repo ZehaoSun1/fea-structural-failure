@@ -12,6 +12,7 @@ alongside: f1 = (4.730^2 / (2 pi L^2)) * sqrt(E I / (rho A)).
 Run with:  python freefree_modal.py
 """
 import numpy as np
+from scipy.optimize import brentq
 from scipy.sparse.linalg import eigsh
 
 from src.mesh import build_cylinder_mesh
@@ -58,4 +59,35 @@ print(f"Clamped base, beam formula   : {1.875104**2 * c:8.1f} Hz")
 print(f"Free-free rigid-body modes   : {np.round(f_free[:6], 3)} Hz")
 print(f"Free-free first bending, FEA : {f_free[6]:8.1f} Hz  (pair: {f_free[6]:.1f}, {f_free[7]:.1f})")
 print(f"Free-free, beam formula      : {4.730041**2 * c:8.1f} Hz")
+# Timoshenko beam (adds shear flexibility and rotary inertia), free at both
+# ends. Shear coefficient for a round tube: Cowper (1966).
+def timoshenko_free_free(f_guess):
+    G = AL_E / (2 * (1 + AL_NU))
+    m = R_I / R_O
+    k = (6 * (1 + AL_NU) * (1 + m**2)**2
+         / ((7 + 6 * AL_NU) * (1 + m**2)**2 + (20 + 12 * AL_NU) * m**2))
+    r2, s2 = I / A, AL_E * I / (k * G * A)          # rotary and shear lengths, squared
+
+    def det(f):
+        # Deflection w(x) solves  d4w + b2 (r2 + s2) d2w - b2 (1 - b2 r2 s2) w = 0,
+        # so w is a mix of cosh ax, sinh ax, cos bx and sin bx.
+        b2 = AL_RHO * A * (2 * np.pi * f)**2 / (AL_E * I)
+        p, q = b2 * (r2 + s2), b2 * (1 - b2 * r2 * s2)
+        a = np.sqrt((-p + np.sqrt(p**2 + 4 * q)) / 2)
+        b = np.sqrt((p + np.sqrt(p**2 + 4 * q)) / 2)
+        ga, gb = (a**2 + b2 * s2) / a, (b**2 - b2 * s2) / b   # section rotation per unit w
+        # Both ends are free: moment (rotation slope) and shear (dw - rotation) vanish.
+        rows = []
+        for x in (0.0, L):
+            ch, sh, co, si = np.cosh(a * x), np.sinh(a * x), np.cos(b * x), np.sin(b * x)
+            rows.append([ga * a * ch, ga * a * sh, -gb * b * co, -gb * b * si])
+            rows.append([(a - ga) * sh, (a - ga) * ch, (gb - b) * si, (b - gb) * co])
+        rows = np.array(rows)
+        return np.linalg.det(rows / np.abs(rows).max(axis=0))
+
+    return brentq(det, 0.85 * f_guess, 1.02 * f_guess)
+
+
+f_timo = timoshenko_free_free(4.730041**2 * c)
+print(f"Free-free, Timoshenko beam   : {f_timo:8.1f} Hz  (solver is {100 * (f_free[6] / f_timo - 1):+.1f}%)")
 print(f"Free-free still points       : {', '.join(f'{z * 1000:.0f} mm' for z in still)} above the base")
